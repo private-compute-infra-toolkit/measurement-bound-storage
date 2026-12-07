@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file. See [commit-and-tag-version](https://github.com/absolute-version/commit-and-tag-version) for commit guidelines.
 
+## 0.18.0 (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* CertificateOrPublicKey.BarePublicKey has a second
+component, validityPeriod. SelfSignedBundle.barePublicKey() returns
+the BarePublicKey record instead of the PublicKey.
+
+* KeyPairMaterialFactory has a second abstract
+method, generatesCertificate(), and is no longer a functional
+interface. Every implementation must declare whether it generates
+certificates.
+
+* SelfSignedCertificateFactory is renamed to
+KeyPairMaterialFactory and X509CertificateAndPrivateKey to
+KeyPairMaterial.
+
+
+### Features
+
+* add KeyOnlyFactory
+* keep the validity period with a bare key
+* model bundles without a certificate
+* seal bundles without a certificate
+
 ## 0.17.0 (2026-12-07)
 
 

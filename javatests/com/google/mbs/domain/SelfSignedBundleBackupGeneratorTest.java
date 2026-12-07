@@ -19,11 +19,12 @@ package com.google.mbs.domain;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.google.mbs.domain.SelfSignedCertificateFactory.SelfSignedCertificateFactoryException;
-import com.google.mbs.domain.SelfSignedCertificateFactory.X509CertificateAndPrivateKey;
+import com.google.mbs.domain.KeyPairMaterialFactory.KeyPairMaterial;
+import com.google.mbs.domain.KeyPairMaterialFactory.KeyPairMaterialFactoryException;
 import java.nio.charset.StandardCharsets;
 import java.security.PrivateKey;
 import java.security.PublicKey;
@@ -55,7 +56,7 @@ public class SelfSignedBundleBackupGeneratorTest {
           "priv-key".getBytes(StandardCharsets.UTF_8),
           "attestation-doc".getBytes(StandardCharsets.UTF_8));
 
-  @Mock private SelfSignedCertificateFactory certificateFactory;
+  @Mock private KeyPairMaterialFactory keyPairMaterialFactory;
   @Mock private AttestationCollector attestationCollector;
   @Mock private SelfSignedBundleBackupSealer backupSealer;
   @Mock private X509Certificate certificate;
@@ -71,15 +72,15 @@ public class SelfSignedBundleBackupGeneratorTest {
     expectedBundle = new SelfSignedBundle(certificate, privateKey, ATTESTATION_TOKEN);
 
     when(certificate.getPublicKey()).thenReturn(publicKey);
-    when(certificateFactory.generate(CERT_CONFIG))
-        .thenReturn(new X509CertificateAndPrivateKey(certificate, privateKey));
+    when(keyPairMaterialFactory.generate(CERT_CONFIG))
+        .thenReturn(new KeyPairMaterial(certificate, privateKey));
     when(attestationCollector.collectBoundToPubkey(publicKey, TEST_USER_DATA))
         .thenReturn(ATTESTATION_TOKEN);
     when(backupSealer.seal(expectedBundle)).thenReturn(SEALED_BACKUP);
 
     generator =
         new SelfSignedBundleBackupGenerator(
-            certificateFactory, attestationCollector, TEST_USER_DATA, backupSealer);
+            keyPairMaterialFactory, attestationCollector, TEST_USER_DATA, backupSealer);
   }
 
   @Test
@@ -87,20 +88,35 @@ public class SelfSignedBundleBackupGeneratorTest {
     SelfSignedBundleBackup result = generator.generate(CERT_CONFIG);
 
     assertSame(SEALED_BACKUP, result);
-    InOrder inOrder = inOrder(certificateFactory, attestationCollector, backupSealer);
-    inOrder.verify(certificateFactory).generate(CERT_CONFIG);
+    InOrder inOrder = inOrder(keyPairMaterialFactory, attestationCollector, backupSealer);
+    inOrder.verify(keyPairMaterialFactory).generate(CERT_CONFIG);
     inOrder.verify(attestationCollector).collectBoundToPubkey(publicKey, TEST_USER_DATA);
     inOrder.verify(backupSealer).seal(expectedBundle);
   }
 
   @Test
-  public void generate_certificateGenerationFails_propagatesException() {
-    when(certificateFactory.generate(CERT_CONFIG))
-        .thenThrow(
-            new SelfSignedCertificateFactoryException("Keygen failed", new RuntimeException()));
+  public void generate_withoutCertificate_attestsBarePublicKeyAndSealsBundle() throws Exception {
+    CertificateOrPublicKey bareKey =
+        new CertificateOrPublicKey.BarePublicKey(publicKey, VALIDITY_PERIOD);
+    SelfSignedBundle bundleWithoutCertificate =
+        new SelfSignedBundle(bareKey, privateKey, ATTESTATION_TOKEN);
+    when(keyPairMaterialFactory.generate(CERT_CONFIG))
+        .thenReturn(new KeyPairMaterial(bareKey, privateKey));
+    when(backupSealer.seal(bundleWithoutCertificate)).thenReturn(SEALED_BACKUP);
 
-    assertThrows(
-        SelfSignedCertificateFactoryException.class, () -> generator.generate(CERT_CONFIG));
+    SelfSignedBundleBackup result = generator.generate(CERT_CONFIG);
+
+    assertSame(SEALED_BACKUP, result);
+    verify(attestationCollector).collectBoundToPubkey(publicKey, TEST_USER_DATA);
+    verify(backupSealer).seal(bundleWithoutCertificate);
+  }
+
+  @Test
+  public void generate_keyPairMaterialGenerationFails_propagatesException() {
+    when(keyPairMaterialFactory.generate(CERT_CONFIG))
+        .thenThrow(new KeyPairMaterialFactoryException("Keygen failed", new RuntimeException()));
+
+    assertThrows(KeyPairMaterialFactoryException.class, () -> generator.generate(CERT_CONFIG));
     verifyNoInteractions(attestationCollector, backupSealer);
   }
 

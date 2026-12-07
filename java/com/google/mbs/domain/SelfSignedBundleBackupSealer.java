@@ -17,8 +17,16 @@
 package com.google.mbs.domain;
 
 public interface SelfSignedBundleBackupSealer {
+  /**
+   * Seals a bundle. The validity period of a bundle without a certificate is stored in the backup
+   * with its public key and bound to its private key.
+   */
   SelfSignedBundleBackup seal(SelfSignedBundle bundle) throws KmsException;
 
+  /**
+   * Unseals a backup. A bundle without a certificate gets the validity period that is stored in the
+   * backup.
+   */
   SelfSignedBundle unseal(SelfSignedBundleBackup backup)
       throws KmsException, BackupCorruptedException;
 }

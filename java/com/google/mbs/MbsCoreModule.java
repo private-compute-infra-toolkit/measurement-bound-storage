@@ -37,10 +37,10 @@ import com.google.mbs.domain.CertificateMonitor;
 import com.google.mbs.domain.CertificatesConfigProvider;
 import com.google.mbs.domain.CrossSignedCertificateBackupGenerator;
 import com.google.mbs.domain.DefaultCertificateGenerator;
+import com.google.mbs.domain.KeyPairMaterialFactory;
 import com.google.mbs.domain.KmsClientInterface;
 import com.google.mbs.domain.Metrics;
 import com.google.mbs.domain.SelfSignedBundleBackupSealer;
-import com.google.mbs.domain.SelfSignedCertificateFactory;
 import com.google.mbs.domain.TrustPackageProvider;
 import com.google.mbs.domain.TrustPackageReloader;
 import com.google.mbs.domain.TrustPackageService;
@@ -65,7 +65,7 @@ final class MbsCoreModule extends AbstractModule {
     requireBinding(Key.get(String.class, KmsKeyArn.class));
     requireBinding(Key.get(byte[].class, AttestationUserData.class));
     requireBinding(Key.get(String.class, InstanceId.class));
-    requireBinding(SelfSignedCertificateFactory.class);
+    requireBinding(KeyPairMaterialFactory.class);
     requireBinding(Metrics.class);
 
     bind(BackupStorage.class).to(S3BackupStorage.class).in(Singleton.class);

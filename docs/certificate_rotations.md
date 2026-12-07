@@ -26,7 +26,7 @@ Each consuming service supplies the following bindings when wiring MBS:
 
 - **Public Bucket (`s3://<PUBLIC_BUCKET>`)**:
   - `certificates_config.textproto`: Declarative rotation configuration (`google.mbs.v1.CertificatesConfig`).
-  - `public/<epoch>/root_certificate.pem`: Self-signed root X.509 certificate in PEM format.
+  - `public/<epoch>/root_certificate.pem`: Either a self-signed root X.509 certificate in PEM format, or, for a service that keeps keys without certificates (`KeyOnlyFactory`), a public key as a `PUBLIC KEY` PEM followed by its validity period on two text lines (`# Not Before: <RFC 3339 time>` and `# Not After: <RFC 3339 time>`).
   - `public/<epoch>/attestation_doc.base64`: Raw binary Nitro Enclave attestation document (`COSE_Sign1` CBOR bytes, despite the `.base64` filename) binding the public key.
   - `public/cross-signed/<priv_epoch>_<pub_epoch>/cross_signed_certificate.pem`: Cross-signed X.509 certificate in PEM format.
 - **Private Bucket (`s3://<PRIVATE_BUCKET>`)**:
@@ -41,9 +41,10 @@ Each consuming service supplies the following bindings when wiring MBS:
 - **Self-Signed Subject DN Epoch Suffix**:
   - Whenever MBS generates a new self-signed certificate for `epoch_id: <E>`, it appends `" G<E>"` to the Common Name (`CN`) attribute of `<BASE_SUBJECT_DN>`.
   - Pre-existing legacy `Epoch 0` certificates in S3 that were generated prior to epoch suffixing retain their original `CN` without `G0` unless regenerated.
+- **Validity Period Without a Certificate**: A service that keeps keys without certificates (`KeyOnlyFactory`) takes the validity period of an epoch from `validity_period` in `certificates_config.textproto` when the key is generated, and stores it with the public key, bound to the private key. As with a certificate, later edits to the config do not change the validity period of an existing key.
 - **Cross-Signed Certificate Construction**:
   - Keyed in `cross_signed_certificates` by `"<priv_epoch>_<pub_epoch>"` with `private_key_epoch_id: <priv_epoch>` (signer) and `public_key_epoch_id: <pub_epoch>` (subject).
-  - Both self-signed epochs `<priv_epoch>` and `<pub_epoch>` must be **Complete** in S3.
+  - Both self-signed epochs `<priv_epoch>` and `<pub_epoch>` must be **Complete** in S3 and must have a certificate. A service that keeps keys without certificates cannot declare `cross_signed_certificates`: such a configuration is rejected before the generation lock is taken.
   - MBS constructs an X.509 certificate signed by `<priv_epoch>`'s private key with:
     - **Issuer / Subject Chaining**: `Issuer` = `Cert(<priv_epoch>).Subject` and `Subject` = `Cert(<pub_epoch>).Subject`.
     - **Public Key**: `SubjectPublicKeyInfo` is identical to `Cert(<pub_epoch>).PublicKey`.
@@ -82,11 +83,15 @@ Once the required propagation delays have elapsed (plus additional 1-5s propagat
 
    - **Logs (`<ENCLAVE_LOG_GROUP>`)**: Enclave logs lock acquisition (`Acquired S3 generation lock`), artifact write (`Successfully wrote backup artifacts to S3 for epoch <E>`), and lock release (`Released S3 generation lock`).
    - **S3 Objects**: All 4 files exist in S3 (`public/<E>/root_certificate.pem`, `public/<E>/attestation_doc.base64`, `private/<E>/root_data_key.kms`, `private/<E>/root_private_key.aes`) and `private/root_generation.lock` is absent.
-   - **X.509 Certificate Validation (`openssl x509 -in root_certificate.pem -noout -subject -issuer -dates -pubkey -ext basicConstraints,keyUsage,subjectKeyIdentifier,authorityKeyIdentifier`)**:
-     - **Issuer & Subject**: Self-signed (`Subject == Issuer`), matching `<BASE_SUBJECT_DN>` with `" G<E>"` appended to `CN`.
-     - **Validity**: `notBefore` and `notAfter` match the configured `validity_period` in `certificates_config.textproto`.
-     - **Extensions (`SKI`, no `AKI`, `BasicConstraints`, `KeyUsage`)**: `SKI` defines only the public key ID of `<E>`, `AuthorityKeyIdentifier` (`AKI`) must **not** be present (omitted on self-signed root certificates per RFC 5280 section 4.2.1.1), and `BasicConstraints` / `KeyUsage` match the consuming service's signing role (e.g., `CA:TRUE` + `keyCertSign` for CAs, or `CA:FALSE` + `Digital Signature` for direct signers).
-     - **Signature**: Validates against itself (`openssl verify -x509_strict -CAfile public/<E>/root_certificate.pem public/<E>/root_certificate.pem` returns `OK`).
+   - **Certificate or Public Key Validation** with `openssl x509 -in root_certificate.pem -noout -subject -issuer -dates -pubkey -ext basicConstraints,keyUsage,subjectKeyIdentifier,authorityKeyIdentifier` or `openssl pkey -pubin -in root_certificate.pem -noout -text`, as applicable.
+     - For a certificate:
+       - **Issuer & Subject**: Self-signed (`Subject == Issuer`), matching `<BASE_SUBJECT_DN>` with `" G<E>"` appended to `CN`.
+       - **Validity**: `notBefore` and `notAfter` match the configured `validity_period` in `certificates_config.textproto`.
+       - **Extensions (`SKI`, no `AKI`, `BasicConstraints`, `KeyUsage`)**: `SKI` defines only the public key ID of `<E>`, `AuthorityKeyIdentifier` (`AKI`) must **not** be present (omitted on self-signed root certificates per RFC 5280 section 4.2.1.1), and `BasicConstraints` / `KeyUsage` match the consuming service's signing role (e.g., `CA:TRUE` + `keyCertSign` for CAs, or `CA:FALSE` + `Digital Signature` for direct signers).
+       - **Signature**: Validates against itself (`openssl verify -x509_strict -CAfile public/<E>/root_certificate.pem public/<E>/root_certificate.pem` returns `OK`).
+     - For a public key:
+       - **Public Key**: `openssl pkey -pubin` parses the file and prints the key. It ignores the text lines after the PEM block.
+       - **Validity**: The `# Not Before:` and `# Not After:` lines after the PEM block match the configured `validity_period` in `certificates_config.textproto`.
 
 2. **When a New Cross-Signed Certificate `<priv_epoch>_<pub_epoch>` Is Declared**:
 

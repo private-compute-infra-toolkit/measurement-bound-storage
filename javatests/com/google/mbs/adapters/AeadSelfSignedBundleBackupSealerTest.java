@@ -18,26 +18,35 @@ package com.google.mbs.adapters;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.google.mbs.domain.AttestationToken;
 import com.google.mbs.domain.BackupCorruptedException;
 import com.google.mbs.domain.CertificateCodec;
+import com.google.mbs.domain.CertificateOrPublicKey;
 import com.google.mbs.domain.KmsClientInterface;
 import com.google.mbs.domain.KmsException;
 import com.google.mbs.domain.KmsGeneratedKey;
 import com.google.mbs.domain.SelfSignedBundle;
 import com.google.mbs.domain.SelfSignedBundleBackup;
+import com.google.mbs.domain.ValidityPeriod;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.security.cert.X509Certificate;
+import java.time.Instant;
 import java.util.HexFormat;
+import javax.crypto.KeyAgreement;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -59,6 +68,9 @@ public class AeadSelfSignedBundleBackupSealerTest {
           .setCiphertext(DATA_KEY_CIPHERTEXT)
           .build();
   private static final byte[] VALID_CERT_BYTES = "cert-a".getBytes(StandardCharsets.UTF_8);
+  private static final ValidityPeriod VALIDITY =
+      new ValidityPeriod(
+          Instant.parse("1930-01-01T00:00:00Z"), Instant.parse("1930-02-01T00:00:00Z"));
   private static final byte[] OTHER_CERT_BYTES = "cert-b".getBytes(StandardCharsets.UTF_8);
 
   private static SelfSignedBundle validBundle;
@@ -251,6 +263,210 @@ public class AeadSelfSignedBundleBackupSealerTest {
             VALID_CERT_BYTES);
 
     assertThrows(BackupCorruptedException.class, () -> sealer.unseal(mismatchedLegacyBackup));
+  }
+
+  private static SelfSignedBundle generateBundleWithoutCertificate(
+      String keyAlgorithm, String attestation) throws Exception {
+    KeyPair keyPair = KeyPairGenerator.getInstance(keyAlgorithm).generateKeyPair();
+    return new SelfSignedBundle(
+        new CertificateOrPublicKey.BarePublicKey(keyPair.getPublic(), VALIDITY),
+        keyPair.getPrivate(),
+        AttestationToken.fromBytes(attestation.getBytes(StandardCharsets.UTF_8)));
+  }
+
+  private static byte[] x25519SharedSecret(PrivateKey privateKey, PublicKey publicKey)
+      throws Exception {
+    KeyAgreement keyAgreement = KeyAgreement.getInstance("X25519");
+    keyAgreement.init(privateKey);
+    keyAgreement.doPhase(publicKey, true);
+    return keyAgreement.generateSecret();
+  }
+
+  @Test
+  public void sealAndUnseal_withoutCertificate_roundTripsBundle() throws Exception {
+    SelfSignedBundle first = generateBundleWithoutCertificate("X25519", "attestation-x");
+    SelfSignedBundle second = generateBundleWithoutCertificate("X25519", "attestation-y");
+
+    SelfSignedBundleBackup firstBackup = sealer.seal(first);
+    SelfSignedBundle unsealedFirst = sealer.unseal(firstBackup);
+    SelfSignedBundle unsealedSecond = sealer.unseal(sealer.seal(second));
+
+    verifyNoInteractions(certificateCodec);
+    assertTrue(
+        new String(firstBackup.certBytes(), StandardCharsets.UTF_8)
+            .startsWith("-----BEGIN PUBLIC KEY-----"));
+    assertFalse(unsealedFirst.hasCertificate());
+    assertEquals(VALIDITY, unsealedFirst.barePublicKey().validityPeriod());
+    assertArrayEquals(
+        first.barePublicKey().publicKey().getEncoded(),
+        unsealedFirst.barePublicKey().publicKey().getEncoded());
+    assertEquals(first.attestationToken(), unsealedFirst.attestationToken());
+    // The unsealed keys agree on the same secret as the original keys, and with each other, so
+    // each unsealed private key is the original one and matches its public key.
+    byte[] expectedSecret =
+        x25519SharedSecret(first.privateKey(), second.barePublicKey().publicKey());
+    assertArrayEquals(
+        expectedSecret,
+        x25519SharedSecret(unsealedFirst.privateKey(), unsealedSecond.barePublicKey().publicKey()));
+    assertArrayEquals(
+        expectedSecret,
+        x25519SharedSecret(unsealedSecond.privateKey(), unsealedFirst.barePublicKey().publicKey()));
+  }
+
+  @Test
+  public void unseal_withoutCertificate_swappedPublicKey_throwsBackupCorruptedException()
+      throws Exception {
+    SelfSignedBundleBackup backup =
+        sealer.seal(generateBundleWithoutCertificate("X25519", "attestation-x"));
+    SelfSignedBundleBackup otherBackup =
+        sealer.seal(generateBundleWithoutCertificate("X25519", "attestation-x"));
+    SelfSignedBundleBackup swappedPublicKey =
+        new SelfSignedBundleBackup(
+            otherBackup.certBytes(),
+            backup.kmsEncryptedDataKey(),
+            backup.aeadEncryptedPrivateKey(),
+            backup.attestationDocBytes());
+
+    assertThrows(BackupCorruptedException.class, () -> sealer.unseal(swappedPublicKey));
+  }
+
+  @Test
+  public void unseal_withoutCertificate_noAssociatedData_throwsBackupCorruptedException()
+      throws Exception {
+    SelfSignedBundle bundle = generateBundleWithoutCertificate("X25519", "attestation-x");
+    byte[] publicKeyBytes = sealer.seal(bundle).certBytes();
+
+    // Without a certificate the associated data is the only link between the two keys, so the
+    // legacy fallback to empty associated data must not apply.
+    assertThrows(
+        BackupCorruptedException.class,
+        () -> sealer.unseal(sealWithoutAssociatedData(bundle, publicKeyBytes)));
+  }
+
+  @Test
+  public void unseal_withoutCertificate_swappedAttestation_throwsBackupCorruptedException()
+      throws Exception {
+    SelfSignedBundleBackup backup =
+        sealer.seal(generateBundleWithoutCertificate("X25519", "attestation-x"));
+    SelfSignedBundleBackup swappedAttestation =
+        new SelfSignedBundleBackup(
+            backup.certBytes(),
+            backup.kmsEncryptedDataKey(),
+            backup.aeadEncryptedPrivateKey(),
+            "swapped-attestation".getBytes(StandardCharsets.UTF_8));
+
+    assertThrows(BackupCorruptedException.class, () -> sealer.unseal(swappedAttestation));
+  }
+
+  @Test
+  public void unseal_certificateBackupPresentedAsBarePublicKey_throwsBackupCorruptedException()
+      throws Exception {
+    byte[] publicKeyPem =
+        sealer
+            .seal(
+                new SelfSignedBundle(
+                    new CertificateOrPublicKey.BarePublicKey(
+                        validBundle.certificate().getPublicKey(), VALIDITY),
+                    validBundle.privateKey(),
+                    validBundle.attestationToken()))
+            .certBytes();
+    SelfSignedBundleBackup relabelled =
+        new SelfSignedBundleBackup(
+            publicKeyPem,
+            validBackup.kmsEncryptedDataKey(),
+            validBackup.aeadEncryptedPrivateKey(),
+            validBackup.attestationDocBytes());
+
+    assertThrows(BackupCorruptedException.class, () -> sealer.unseal(relabelled));
+  }
+
+  @Test
+  public void unseal_barePublicKeyBackupPresentedWithCertificate_throwsBackupCorruptedException()
+      throws Exception {
+    // The key can sign, so only the associated data stops this backup from loading as a
+    // certificate bundle.
+    SelfSignedBundle bundle = generateBundleWithoutCertificate("EC", "attestation-ec");
+    SelfSignedBundleBackup backup = sealer.seal(bundle);
+    byte[] certBytes = "cert-ec".getBytes(StandardCharsets.UTF_8);
+    X509Certificate certificate = mock(X509Certificate.class);
+    when(certificate.getPublicKey()).thenReturn(bundle.barePublicKey().publicKey());
+    when(certificate.getSigAlgName()).thenReturn("SHA256withECDSA");
+    when(certificateCodec.toCertificate(certBytes)).thenReturn(certificate);
+    SelfSignedBundleBackup relabelled =
+        new SelfSignedBundleBackup(
+            certBytes,
+            backup.kmsEncryptedDataKey(),
+            backup.aeadEncryptedPrivateKey(),
+            backup.attestationDocBytes());
+
+    assertThrows(BackupCorruptedException.class, () -> sealer.unseal(relabelled));
+  }
+
+  @Test
+  public void seal_withoutCertificate_storesValidityPeriodAfterThePublicKey() throws Exception {
+    SelfSignedBundleBackup backup =
+        sealer.seal(generateBundleWithoutCertificate("X25519", "attestation-x"));
+
+    String stored = new String(backup.certBytes(), StandardCharsets.UTF_8);
+    assertTrue(stored.contains("-----END PUBLIC KEY-----"));
+    assertTrue(
+        stored.endsWith("# Not Before: 1930-01-01T00:00:00Z\n# Not After: 1930-02-01T00:00:00Z\n"));
+  }
+
+  @Test
+  public void unseal_withoutCertificate_changedStoredValidityPeriod_throwsBackupCorruptedException()
+      throws Exception {
+    SelfSignedBundleBackup backup =
+        sealer.seal(generateBundleWithoutCertificate("X25519", "attestation-x"));
+    byte[] extendedPublicBytes =
+        new String(backup.certBytes(), StandardCharsets.UTF_8)
+            .replace("# Not After: 1930-02-01", "# Not After: 1931-02-01")
+            .getBytes(StandardCharsets.UTF_8);
+    SelfSignedBundleBackup extended =
+        new SelfSignedBundleBackup(
+            extendedPublicBytes,
+            backup.kmsEncryptedDataKey(),
+            backup.aeadEncryptedPrivateKey(),
+            backup.attestationDocBytes());
+
+    // The associated data covers the stored validity period, so it cannot be edited in storage.
+    assertThrows(BackupCorruptedException.class, () -> sealer.unseal(extended));
+  }
+
+  @Test
+  public void unseal_withoutCertificate_noStoredValidityPeriod_throwsBackupCorruptedException()
+      throws Exception {
+    SelfSignedBundle bundle = generateBundleWithoutCertificate("X25519", "attestation-x");
+    String stored = new String(sealer.seal(bundle).certBytes(), StandardCharsets.UTF_8);
+    byte[] pemOnly =
+        stored.substring(0, stored.indexOf("# Not Before: ")).getBytes(StandardCharsets.UTF_8);
+    byte[] attestation = bundle.attestationToken().getBytes();
+    byte[] encryptedKey =
+        AeadSelfSignedBundleBackupSealer.getAead(DATA_KEY_PLAINTEXT)
+            .encrypt(
+                bundle.privateKey().getEncoded(),
+                AeadSelfSignedBundleBackupSealer.buildAssociatedData(pemOnly, attestation));
+    SelfSignedBundleBackup backup =
+        new SelfSignedBundleBackup(pemOnly, DATA_KEY_CIPHERTEXT, encryptedKey, attestation);
+
+    assertThrows(BackupCorruptedException.class, () -> sealer.unseal(backup));
+  }
+
+  @Test
+  public void unseal_withoutCertificate_malformedPublicKeyPem_throwsBackupCorruptedException()
+      throws Exception {
+    SelfSignedBundle bundle = generateBundleWithoutCertificate("X25519", "attestation-x");
+    byte[] malformedPem = "-----BEGIN PUBLIC KEY-----x".getBytes(StandardCharsets.UTF_8);
+    byte[] attestation = bundle.attestationToken().getBytes();
+    byte[] encryptedKey =
+        AeadSelfSignedBundleBackupSealer.getAead(DATA_KEY_PLAINTEXT)
+            .encrypt(
+                bundle.privateKey().getEncoded(),
+                AeadSelfSignedBundleBackupSealer.buildAssociatedData(malformedPem, attestation));
+    SelfSignedBundleBackup backup =
+        new SelfSignedBundleBackup(malformedPem, DATA_KEY_CIPHERTEXT, encryptedKey, attestation);
+
+    assertThrows(BackupCorruptedException.class, () -> sealer.unseal(backup));
   }
 
   @Test

@@ -100,6 +100,7 @@ public class DefaultCertificateGeneratorTest {
   @Before
   public void setUp() throws Exception {
     MockitoAnnotations.initMocks(this);
+    when(selfSignedBundleBackupGenerator.generatesCertificate()).thenReturn(true);
     when(selfSignedBundleBackupGenerator.generate(CERT_0)).thenReturn(BACKUP_0);
     when(selfSignedBundleBackupGenerator.generate(CERT_1)).thenReturn(BACKUP_1);
     when(selfSignedBundleBackupGenerator.generate(CERT_2)).thenReturn(BACKUP_2);
@@ -350,6 +351,22 @@ public class DefaultCertificateGeneratorTest {
     verify(storage).acquireLock();
     verify(storage, never()).releaseLock();
     verify(crossSignedCertificateBackupGenerator, never()).generate(any(), any(), any());
+    verify(mockMetrics).recordGenerationEvent(Metrics.GenerationEvent.GENERAL_FAILURE);
+  }
+
+  @Test
+  public void generateCertificates_crossSignedConfigForKeysWithoutCertificates_failsBeforeLocking()
+      throws Exception {
+    when(selfSignedBundleBackupGenerator.generatesCertificate()).thenReturn(false);
+
+    RuntimeException thrown =
+        assertThrows(
+            RuntimeException.class,
+            () -> generator.generateCertificates(TWO_EPOCH_WITH_CROSS_CERT_CONFIG));
+
+    assertEquals(IllegalStateException.class, thrown.getCause().getClass());
+    verify(storage, never()).acquireLock();
+    verify(selfSignedBundleBackupGenerator, never()).generate(any());
     verify(mockMetrics).recordGenerationEvent(Metrics.GenerationEvent.GENERAL_FAILURE);
   }
 

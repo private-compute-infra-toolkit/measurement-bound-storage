@@ -8,13 +8,13 @@ This repository follows the **Ports and Adapters (Hexagonal Architecture)** patt
 
    - **Core Invariant**: Pure, technology-agnostic business logic and contracts. Keep `BUILD` `deps` restricted to the JDK, `@AutoValue`, `jakarta.inject` annotations, `flogger`, and Guava annotations (never AWS SDK, Tink, BouncyCastle, JNI, Guice `com.google.inject`, or I/O libraries).
    - **Inbound (Driving) Ports**: Interfaces consumed by callers/orchestrators (`TrustPackageProvider`, `TrustPackageReloader`, `CertificateMonitor`, `CertificateGenerator`).
-   - **Outbound (Driven) Ports**: Interfaces for required external capabilities (`KmsClientInterface`, `BackupStorage`, `AttestationCollector`, `SelfSignedCertificateFactory`, `SelfSignedBundleBackupSealer`, `CrossSignedCertificateBackupGenerator`, `CertificateCodec`, `Metrics`).
+   - **Outbound (Driven) Ports**: Interfaces for required external capabilities (`KmsClientInterface`, `BackupStorage`, `AttestationCollector`, `KeyPairMaterialFactory`, `SelfSignedBundleBackupSealer`, `CrossSignedCertificateBackupGenerator`, `CertificateCodec`, `Metrics`).
    - **Domain Services, Models, Qualifiers & Exceptions**: Core domain orchestrators (`TrustPackageService`, `DefaultCertificateGenerator`, `SelfSignedBundleBackupGenerator`), immutable entities (`SelfSignedBundle`, `AttestationToken`), JSR-330 `@Qualifier` annotations (`@KmsKeyArn`, `@PublicBackupBucket`, `@PrivateBackupBucket`), and domain exceptions.
 
 2. **Adapters (`java/com/google/mbs/adapters/`)**
 
    - Concrete implementations of domain ports bridging to external systems. Must translate all external SDK/JNI/crypto exceptions into `domain/` exceptions.
-   - **Driven Adapters**: `AwsKmsClient`, `S3BackupStorage`, `AwsAttestationCollector`, `DefaultSelfSignedCertificateFactory`, `DefaultCrossSignedCertificateBackupGenerator`, `AeadSelfSignedBundleBackupSealer`, `PemCertificateCodec`, `nsm/` (JNI).
+   - **Driven Adapters**: `AwsKmsClient`, `S3BackupStorage`, `AwsAttestationCollector`, `DefaultSelfSignedCertificateFactory`, `KeyOnlyFactory`, `DefaultCrossSignedCertificateBackupGenerator`, `AeadSelfSignedBundleBackupSealer`, `PemCertificateCodec`, `nsm/` (JNI).
    - **Driving Adapters**: `ScheduledCertificateMonitor` (scheduled periodic reload).
 
 3. **Wiring & DI (`java/com/google/mbs/`)**

@@ -82,6 +82,9 @@ public class DefaultCrossSignedCertificateBackupGenerator
     // cross-signing an attacker-injected certificate.
     SelfSignedBundle signer = backupSealer.unseal(signerBackup);
     SelfSignedBundle subject = backupSealer.unseal(subjectBackup);
+    if (!signer.hasCertificate() || !subject.hasCertificate()) {
+      throw new IllegalStateException("Cross-signing requires bundles with certificates");
+    }
 
     X509Certificate crossSignedCert =
         generateCrossSignedCertificate(

@@ -30,14 +30,15 @@ import com.google.mbs.adapters.DefaultSelfSignedCertificateFactory.CertSignature
 import com.google.mbs.domain.AttestationToken;
 import com.google.mbs.domain.BackupCorruptedException;
 import com.google.mbs.domain.CertificateCodec;
+import com.google.mbs.domain.CertificateOrPublicKey;
 import com.google.mbs.domain.CrossSignedCertificate;
 import com.google.mbs.domain.CrossSignedCertificateBackup;
+import com.google.mbs.domain.KeyPairMaterialFactory.KeyPairMaterial;
 import com.google.mbs.domain.KmsException;
 import com.google.mbs.domain.SelfSignedBundle;
 import com.google.mbs.domain.SelfSignedBundleBackup;
 import com.google.mbs.domain.SelfSignedBundleBackupSealer;
 import com.google.mbs.domain.SelfSignedCertificate;
-import com.google.mbs.domain.SelfSignedCertificateFactory.X509CertificateAndPrivateKey;
 import com.google.mbs.domain.ValidityPeriod;
 import java.nio.charset.StandardCharsets;
 import java.security.cert.X509Certificate;
@@ -111,17 +112,18 @@ public class DefaultCrossSignedCertificateBackupGeneratorTest {
     GeneralNames sans =
         new GeneralNames(
             new GeneralName(GeneralName.uniformResourceIdentifier, "spiffe://example.org/ca"));
-    X509CertificateAndPrivateKey certAndKey =
+    KeyPairMaterial keyPairMaterial =
         new DefaultSelfSignedCertificateFactory(
                 spec,
                 new X500Name("C=US, O=Google LLC, CN=MBS Root"),
                 Optional.of(sans),
                 keyUsageMask)
             .generate(new SelfSignedCertificate(0, ROOT_VALIDITY));
-    X509Certificate cert = certAndKey.certificate();
+    X509Certificate cert = keyPairMaterial.certificate();
     if (useSkiAkiExtensions == UseSkiAkiExtensions.OMIT) {
       ContentSigner signer =
-          new JcaContentSignerBuilder(spec.signatureAlgorithm()).build(certAndKey.privateKey());
+          new JcaContentSignerBuilder(spec.signatureAlgorithm())
+              .build(keyPairMaterial.privateKey());
       cert =
           new JcaX509CertificateConverter()
               .getCertificate(
@@ -129,7 +131,7 @@ public class DefaultCrossSignedCertificateBackupGeneratorTest {
                       .removeExtension(Extension.subjectKeyIdentifier)
                       .build(signer));
     }
-    return new SelfSignedBundle(cert, certAndKey.privateKey(), ATTESTATION_TOKEN);
+    return new SelfSignedBundle(cert, keyPairMaterial.privateKey(), ATTESTATION_TOKEN);
   }
 
   private static List<Extension> omitKeyIdentifiers(Extensions extensions) {
@@ -257,6 +259,51 @@ public class DefaultCrossSignedCertificateBackupGeneratorTest {
       assertThrows(
           BackupCorruptedException.class,
           () -> generator.generate(CROSS_CERT_CONFIG, SIGNER_BACKUP, SUBJECT_BACKUP));
+    }
+
+    @Test
+    public void generate_whenSubjectHasNoCertificate_throwsIllegalStateException()
+        throws Exception {
+      SelfSignedBundle signerBundle =
+          createRootBundle(RSA_4096, KeyUsage.keyCertSign, UseSkiAkiExtensions.INCLUDE);
+      SelfSignedBundle subjectBundle =
+          createRootBundle(EC_P256, KeyUsage.keyCertSign, UseSkiAkiExtensions.INCLUDE);
+
+      SelfSignedBundleBackupSealer backupSealer = mock(SelfSignedBundleBackupSealer.class);
+      DefaultCrossSignedCertificateBackupGenerator generator =
+          new DefaultCrossSignedCertificateBackupGenerator(backupSealer, CERTIFICATE_CODEC);
+
+      when(backupSealer.unseal(SIGNER_BACKUP)).thenReturn(signerBundle);
+      when(backupSealer.unseal(SUBJECT_BACKUP)).thenReturn(withoutCertificate(subjectBundle));
+      assertThrows(
+          IllegalStateException.class,
+          () -> generator.generate(CROSS_CERT_CONFIG, SIGNER_BACKUP, SUBJECT_BACKUP));
+    }
+
+    @Test
+    public void generate_whenSignerHasNoCertificate_throwsIllegalStateException() throws Exception {
+      SelfSignedBundle signerBundle =
+          createRootBundle(RSA_4096, KeyUsage.keyCertSign, UseSkiAkiExtensions.INCLUDE);
+      SelfSignedBundle subjectBundle =
+          createRootBundle(EC_P256, KeyUsage.keyCertSign, UseSkiAkiExtensions.INCLUDE);
+
+      SelfSignedBundleBackupSealer backupSealer = mock(SelfSignedBundleBackupSealer.class);
+      DefaultCrossSignedCertificateBackupGenerator generator =
+          new DefaultCrossSignedCertificateBackupGenerator(backupSealer, CERTIFICATE_CODEC);
+
+      when(backupSealer.unseal(SIGNER_BACKUP)).thenReturn(withoutCertificate(signerBundle));
+      when(backupSealer.unseal(SUBJECT_BACKUP)).thenReturn(subjectBundle);
+      assertThrows(
+          IllegalStateException.class,
+          () -> generator.generate(CROSS_CERT_CONFIG, SIGNER_BACKUP, SUBJECT_BACKUP));
+    }
+
+    private static SelfSignedBundle withoutCertificate(SelfSignedBundle bundle) {
+      return new SelfSignedBundle(
+          new CertificateOrPublicKey.BarePublicKey(
+              bundle.certificate().getPublicKey(), ROOT_VALIDITY),
+          bundle.privateKey(),
+          ATTESTATION_TOKEN);
     }
 
     @Test

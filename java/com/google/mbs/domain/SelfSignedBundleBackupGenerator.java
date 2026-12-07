@@ -18,34 +18,50 @@ package com.google.mbs.domain;
 
 import com.google.mbs.qualifier.AttestationUserData;
 import jakarta.inject.Inject;
+import java.security.PublicKey;
 import java.util.Objects;
 
 class SelfSignedBundleBackupGenerator {
 
-  private final SelfSignedCertificateFactory certificateFactory;
+  private final KeyPairMaterialFactory keyPairMaterialFactory;
   private final AttestationCollector attestationCollector;
   private final byte[] userDataBoundToAttestation;
   private final SelfSignedBundleBackupSealer backupSealer;
 
   @Inject
   SelfSignedBundleBackupGenerator(
-      SelfSignedCertificateFactory certificateFactory,
+      KeyPairMaterialFactory keyPairMaterialFactory,
       AttestationCollector attestationCollector,
       @AttestationUserData byte[] userDataBoundToAttestation,
       SelfSignedBundleBackupSealer backupSealer) {
-    this.certificateFactory = Objects.requireNonNull(certificateFactory);
+    this.keyPairMaterialFactory = Objects.requireNonNull(keyPairMaterialFactory);
     this.attestationCollector = Objects.requireNonNull(attestationCollector);
     this.userDataBoundToAttestation = Objects.requireNonNull(userDataBoundToAttestation);
     this.backupSealer = Objects.requireNonNull(backupSealer);
   }
 
+  /** Returns whether the bundles of this service are generated with certificates. */
+  boolean generatesCertificate() {
+    return keyPairMaterialFactory.generatesCertificate();
+  }
+
   SelfSignedBundleBackup generate(SelfSignedCertificate certConfig) throws KmsException {
-    SelfSignedCertificateFactory.X509CertificateAndPrivateKey certAndKey =
-        certificateFactory.generate(certConfig);
+    KeyPairMaterialFactory.KeyPairMaterial generated = keyPairMaterialFactory.generate(certConfig);
+    PublicKey publicKey = publicKeyOf(generated.certificateOrPublicKey());
     AttestationToken token =
-        attestationCollector.collectBoundToPubkey(
-            certAndKey.certificate().getPublicKey(), userDataBoundToAttestation);
+        attestationCollector.collectBoundToPubkey(publicKey, userDataBoundToAttestation);
     return backupSealer.seal(
-        new SelfSignedBundle(certAndKey.certificate(), certAndKey.privateKey(), token));
+        new SelfSignedBundle(generated.certificateOrPublicKey(), generated.privateKey(), token));
+  }
+
+  private static PublicKey publicKeyOf(CertificateOrPublicKey certificateOrPublicKey) {
+    if (certificateOrPublicKey instanceof CertificateOrPublicKey.Certificate holder) {
+      return holder.certificate().getPublicKey();
+    }
+    if (certificateOrPublicKey instanceof CertificateOrPublicKey.BarePublicKey holder) {
+      return holder.publicKey();
+    }
+    throw new IllegalStateException(
+        "Unsupported CertificateOrPublicKey: " + certificateOrPublicKey.getClass().getName());
   }
 }

@@ -28,6 +28,7 @@ java_library(
         "CertificatesConfigMapper.java",
         "DefaultCrossSignedCertificateBackupGenerator.java",
         "DefaultSelfSignedCertificateFactory.java",
+        "KeyOnlyFactory.java",
         "PemCertificateCodec.java",
         "S3BackupPaths.java",
         "S3BackupReader.java",

@@ -55,6 +55,17 @@ java_test(
 )
 
 java_test(
+    name = "KeyOnlyFactoryTest",
+    size = "small",
+    srcs = ["KeyOnlyFactoryTest.java"],
+    deps = [
+        "//java/com/google/mbs/adapters",
+        "//java/com/google/mbs/domain",
+        "@maven//:junit_junit",
+    ],
+)
+
+java_test(
     name = "DefaultCrossSignedCertificateBackupGeneratorTest",
     size = "small",
     srcs = ["DefaultCrossSignedCertificateBackupGeneratorTest.java"],

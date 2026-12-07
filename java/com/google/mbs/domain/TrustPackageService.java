@@ -203,6 +203,10 @@ public class TrustPackageService implements TrustPackageProvider, TrustPackageRe
     SelfSignedBundle subject =
         backupSealer.unseal(
             readSelfSignedBundleBackup(snapshot, crossCertConfig.publicKeyEpochId()));
+    if (!signer.hasCertificate() || !subject.hasCertificate()) {
+      throw new IllegalStateException(
+          "Cross-signed certificate refers to a bundle without a certificate");
+    }
     verifyCrossSignedCertificate(crossCert, signer.certificate(), subject.certificate());
     return crossCert;
   }

@@ -83,6 +83,14 @@ public class DefaultCertificateGenerator implements CertificateGenerator {
           BackupStorageAlreadyLockedException,
           BackupStorageException,
           BackupCorruptedException {
+    // Checked before the lock is taken: this is a mismatch between the config and how the service
+    // is wired, not an unknown backup state, so it must not leave the lock behind.
+    if (!selfSignedBundleBackupGenerator.generatesCertificate()
+        && !config.getCrossSignedCertificates().isEmpty()) {
+      throw new IllegalStateException(
+          "Cross-signed certificates cannot be configured for a service that keeps keys without"
+              + " certificates");
+    }
     StorageSnapshot snapshot = storage.getSnapshot();
     if (findMissingSelfSignedBundleBackups(config, snapshot).isEmpty()
         && findMissingCrossSignedCertificateBackups(config, snapshot).isEmpty()) {

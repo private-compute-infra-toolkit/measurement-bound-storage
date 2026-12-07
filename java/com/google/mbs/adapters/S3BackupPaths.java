@@ -25,7 +25,14 @@ public final class S3BackupPaths {
   public static final String CROSS_SIGNED_PREFIX = PUBLIC_PREFIX + "cross-signed/";
   public static final String KMS_ENCRYPTED_DATA_KEY_FILE = "root_data_key.kms";
   public static final String AES_ENCRYPTED_PRIVATE_KEY_FILE = "root_private_key.aes";
+
+  /**
+   * File of the self-signed certificate. For a bundle without a certificate it holds, under the
+   * same name, the public key as a {@code PUBLIC KEY} PEM, followed by two text lines with the
+   * validity period of the key.
+   */
   public static final String ROOT_CERT_FILE = "root_certificate.pem";
+
   public static final String CROSS_SIGNED_CERTIFICATE_FILE = "cross_signed_certificate.pem";
   public static final String ATTESTATION_DOC_FILE = "attestation_doc.base64";
   public static final String LOCK_PATH = PRIVATE_PREFIX + "root_generation.lock";

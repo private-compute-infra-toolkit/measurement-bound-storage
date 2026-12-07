@@ -39,6 +39,17 @@ java_test(
 )
 
 java_test(
+    name = "SelfSignedBundleTest",
+    size = "small",
+    srcs = ["SelfSignedBundleTest.java"],
+    deps = [
+        "//java/com/google/mbs/domain",
+        "@maven//:junit_junit",
+        "@maven//:org_mockito_mockito_core",
+    ],
+)
+
+java_test(
     name = "TrustPackageServiceTest",
     size = "small",
     srcs = ["TrustPackageServiceTest.java"],

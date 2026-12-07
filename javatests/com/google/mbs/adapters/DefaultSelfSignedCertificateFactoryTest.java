@@ -23,8 +23,8 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import com.google.mbs.adapters.DefaultSelfSignedCertificateFactory.CertSignatureSpec;
+import com.google.mbs.domain.KeyPairMaterialFactory;
 import com.google.mbs.domain.SelfSignedCertificate;
-import com.google.mbs.domain.SelfSignedCertificateFactory;
 import com.google.mbs.domain.ValidityPeriod;
 import java.security.Security;
 import java.security.cert.X509Certificate;
@@ -78,12 +78,13 @@ public class DefaultSelfSignedCertificateFactoryTest {
   @Test
   public void generateSelfSigned_createsValidLeafCert() throws Exception {
     int expectedKeyUsageMask = KeyUsage.digitalSignature;
-    SelfSignedCertificateFactory factory =
+    KeyPairMaterialFactory factory =
         new DefaultSelfSignedCertificateFactory(
             RSA_2048, new X500Name("CN=Test Service"), Optional.empty(), expectedKeyUsageMask);
     SelfSignedCertificate params = defaultParams();
     X509Certificate cert = factory.generate(params).certificate();
 
+    assertTrue(factory.generatesCertificate());
     assertNotNull(cert);
     assertEquals("CN=Test Service G0", cert.getSubjectX500Principal().getName());
     assertEquals("CN=Test Service G0", cert.getIssuerX500Principal().getName());
@@ -106,7 +107,7 @@ public class DefaultSelfSignedCertificateFactoryTest {
   @Test
   public void generateSelfSigned_createsValidRootCaCert() throws Exception {
     int expectedKeyUsageMask = KeyUsage.keyCertSign | KeyUsage.nonRepudiation;
-    SelfSignedCertificateFactory factory =
+    KeyPairMaterialFactory factory =
         new DefaultSelfSignedCertificateFactory(
             RSA_2048, new X500Name("CN=Test CA"), Optional.empty(), expectedKeyUsageMask);
     X509Certificate cert = factory.generate(defaultParams()).certificate();
@@ -132,7 +133,7 @@ public class DefaultSelfSignedCertificateFactoryTest {
     GeneralName san = new GeneralName(GeneralName.uniformResourceIdentifier, uri);
     GeneralNames sans = new GeneralNames(san);
 
-    SelfSignedCertificateFactory factory =
+    KeyPairMaterialFactory factory =
         new DefaultSelfSignedCertificateFactory(
             RSA_2048, new X500Name("CN=Test"), Optional.of(sans), KeyUsage.digitalSignature);
     X509Certificate cert = factory.generate(defaultParams()).certificate();
@@ -172,7 +173,7 @@ public class DefaultSelfSignedCertificateFactoryTest {
       throws Exception {
     SelfSignedCertificate params = new SelfSignedCertificate(777, defaultParams().validityPeriod());
     for (String cn : List.of("MBS Root", "\\#MBS\\, Root\\+CA\\\\\\ ")) {
-      SelfSignedCertificateFactory factory =
+      KeyPairMaterialFactory factory =
           new DefaultSelfSignedCertificateFactory(
               RSA_2048,
               new X500Name("C=US, O=Google LLC, CN=" + cn + ", OU=PCIT"),

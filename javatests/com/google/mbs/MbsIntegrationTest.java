@@ -29,17 +29,18 @@ import com.google.inject.Guice;
 import com.google.inject.Injector;
 import com.google.mbs.adapters.CertificatesConfigMapper;
 import com.google.mbs.adapters.DefaultSelfSignedCertificateFactory;
+import com.google.mbs.adapters.KeyOnlyFactory;
 import com.google.mbs.adapters.PemCertificateCodec;
 import com.google.mbs.adapters.S3BackupPaths;
 import com.google.mbs.adapters.ScheduledCertificateMonitor;
 import com.google.mbs.domain.AttestationCollector;
 import com.google.mbs.domain.CertificatesConfig;
 import com.google.mbs.domain.CrossSignedCertificateId;
+import com.google.mbs.domain.KeyPairMaterialFactory;
 import com.google.mbs.domain.KmsClientInterface;
 import com.google.mbs.domain.Metrics;
 import com.google.mbs.domain.SelfSignedBundle;
 import com.google.mbs.domain.SelfSignedBundleWithEpoch;
-import com.google.mbs.domain.SelfSignedCertificateFactory;
 import com.google.mbs.domain.TrustPackage;
 import com.google.mbs.domain.TrustPackageProvider;
 import com.google.mbs.domain.ValidityPeriod;
@@ -55,6 +56,11 @@ import com.google.mbs.testing.S3TestClient;
 import com.google.protobuf.TextFormat;
 import com.google.protobuf.Timestamp;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.NoSuchAlgorithmException;
+import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.security.Signature;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
@@ -66,6 +72,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import javax.crypto.KeyAgreement;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.KeyUsage;
 import org.junit.AfterClass;
@@ -194,7 +201,7 @@ public class MbsIntegrationTest {
     return createTestInjector(instanceId, "CN=Test MBS Root");
   }
 
-  private static SelfSignedCertificateFactory createCertFactory(String commonName) {
+  private static KeyPairMaterialFactory createCertFactory(String commonName) {
     return new DefaultSelfSignedCertificateFactory(
         new DefaultSelfSignedCertificateFactory.CertSignatureSpec("RSA", 2048, "SHA256withRSA"),
         new X500Name(commonName),
@@ -203,7 +210,27 @@ public class MbsIntegrationTest {
   }
 
   private Injector createTestInjector(String instanceId, String commonName) {
-    SelfSignedCertificateFactory certFactory = createCertFactory(commonName);
+    return createTestInjector(instanceId, createCertFactory(commonName));
+  }
+
+  private static KeyPair generateX25519KeyPair() {
+    try {
+      return KeyPairGenerator.getInstance("X25519").generateKeyPair();
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static byte[] x25519SharedSecret(PrivateKey privateKey, PublicKey publicKey)
+      throws Exception {
+    KeyAgreement keyAgreement = KeyAgreement.getInstance("X25519");
+    keyAgreement.init(privateKey);
+    keyAgreement.doPhase(publicKey, true);
+    return keyAgreement.generateSecret();
+  }
+
+  private Injector createTestInjector(
+      String instanceId, KeyPairMaterialFactory keyPairMaterialFactory) {
 
     return Guice.createInjector(
         new MbsCoreModule(),
@@ -219,7 +246,7 @@ public class MbsIntegrationTest {
             bind(String.class).annotatedWith(KmsKeyArn.class).toInstance(KMS_KEY_ARN);
             bind(String.class).annotatedWith(InstanceId.class).toInstance(instanceId);
             bind(byte[].class).annotatedWith(AttestationUserData.class).toInstance(TEST_USER_DATA);
-            bind(SelfSignedCertificateFactory.class).toInstance(certFactory);
+            bind(KeyPairMaterialFactory.class).toInstance(keyPairMaterialFactory);
           }
         });
   }
@@ -305,6 +332,48 @@ public class MbsIntegrationTest {
       assertEquals(expectedValidity.notBefore(), cert.getNotBefore().toInstant());
       assertEquals(expectedValidity.notAfter(), cert.getNotAfter().toInstant());
     }
+  }
+
+  @Test
+  public void runOneIteration_keyOnlyFactory_storesAndReloadsKeys() throws Exception {
+    Injector firstInjector =
+        createTestInjector(
+            "i-keys-1", new KeyOnlyFactory(MbsIntegrationTest::generateX25519KeyPair));
+    runMonitorIteration(firstInjector);
+    TrustPackage generated =
+        firstInjector.getInstance(TrustPackageProvider.class).getActiveTrustPackage();
+
+    // A second injector simulates a fresh enclave start that must load the stored keys.
+    Injector secondInjector =
+        createTestInjector(
+            "i-keys-2", new KeyOnlyFactory(MbsIntegrationTest::generateX25519KeyPair));
+    runMonitorIteration(secondInjector);
+    TrustPackage loaded =
+        secondInjector.getInstance(TrustPackageProvider.class).getActiveTrustPackage();
+
+    assertEquals(2, generated.selfSignedBundles().size());
+    assertEquals(generated, loaded);
+    SelfSignedBundle epoch0 = loaded.selfSignedBundles().get(0).bundle();
+    SelfSignedBundle epoch1 = loaded.selfSignedBundles().get(1).bundle();
+    assertFalse(epoch0.hasCertificate());
+    assertFalse(epoch1.hasCertificate());
+    // The validity period that each key was generated with is read back from storage.
+    CertificatesConfig config = CertificatesConfigMapper.fromTextProto(DEFAULT_CONFIG_TEXTPROTO);
+    assertEquals(
+        config.selfSignedCertificates().get(0).validityPeriod(),
+        epoch0.barePublicKey().validityPeriod());
+    assertEquals(
+        config.selfSignedCertificates().get(1).validityPeriod(),
+        epoch1.barePublicKey().validityPeriod());
+    // Both sides derive the same secret only if each private key matches its public key.
+    assertArrayEquals(
+        x25519SharedSecret(epoch0.privateKey(), epoch1.barePublicKey().publicKey()),
+        x25519SharedSecret(epoch1.privateKey(), epoch0.barePublicKey().publicKey()));
+    assertTrue(
+        new String(
+                s3TestClient.getFile(PUBLIC_BUCKET, S3BackupPaths.getRootCertPath(0)),
+                StandardCharsets.UTF_8)
+            .startsWith("-----BEGIN PUBLIC KEY-----"));
   }
 
   @Test

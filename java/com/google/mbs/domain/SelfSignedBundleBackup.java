@@ -22,7 +22,8 @@ import java.util.Objects;
 /**
  * Raw byte representation of a self-signed bundle backup stored in backup storage.
  *
- * @param certBytes PEM-encoded X.509 certificate bytes
+ * @param certBytes PEM-encoded X.509 certificate bytes, or for a bundle without a certificate its
+ *     PEM-encoded public key followed by two text lines with its validity period
  * @param kmsEncryptedDataKey KMS-encrypted AES data key bytes
  * @param aeadEncryptedPrivateKey AEAD-encrypted PKCS#8 private key bytes
  * @param attestationDocBytes raw attestation document bytes bound to the public key

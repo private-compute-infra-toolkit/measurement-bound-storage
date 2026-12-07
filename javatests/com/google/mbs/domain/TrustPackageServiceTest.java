@@ -590,6 +590,43 @@ public class TrustPackageServiceTest {
     assertEquals(BackupCorruptedException.class, thrown.getCause().getClass());
   }
 
+  @Test
+  public void reload_crossSignedCertificateOfSubjectWithoutCertificate_throwsIllegalState()
+      throws Exception {
+    CrossSignedCertificateId id01 = new CrossSignedCertificateId(0, 1);
+    stubCrossSignedStorage(Map.of(id01, completeCrossSignedHandle(id01, CROSS_01_BYTES)));
+    when(backupSealer.unseal(BACKUP_1)).thenReturn(bundleWithoutCertificate());
+
+    RuntimeException thrown =
+        assertThrows(
+            RuntimeException.class,
+            () -> trustPackageService.reload(activeCrossSignedConfig(id01)));
+
+    assertEquals(IllegalStateException.class, thrown.getCause().getClass());
+  }
+
+  @Test
+  public void reload_crossSignedCertificateOfSignerWithoutCertificate_throwsIllegalState()
+      throws Exception {
+    CrossSignedCertificateId id01 = new CrossSignedCertificateId(0, 1);
+    stubCrossSignedStorage(Map.of(id01, completeCrossSignedHandle(id01, CROSS_01_BYTES)));
+    when(backupSealer.unseal(BACKUP_0)).thenReturn(bundleWithoutCertificate());
+
+    RuntimeException thrown =
+        assertThrows(
+            RuntimeException.class,
+            () -> trustPackageService.reload(activeCrossSignedConfig(id01)));
+
+    assertEquals(IllegalStateException.class, thrown.getCause().getClass());
+  }
+
+  private static SelfSignedBundle bundleWithoutCertificate() {
+    return new SelfSignedBundle(
+        new CertificateOrPublicKey.BarePublicKey(mock(PublicKey.class), DEFAULT_VALIDITY),
+        mock(PrivateKey.class),
+        bundle0.attestationToken());
+  }
+
   private static CertificatesConfig activeCrossSignedConfig(CrossSignedCertificateId id) {
     return CertificatesConfig.builder()
         .setSelfSignedCertificates(selfSignedCerts(0, 1, 2))

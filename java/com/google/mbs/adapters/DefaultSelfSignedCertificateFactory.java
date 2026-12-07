@@ -16,8 +16,8 @@
 
 package com.google.mbs.adapters;
 
+import com.google.mbs.domain.KeyPairMaterialFactory;
 import com.google.mbs.domain.SelfSignedCertificate;
-import com.google.mbs.domain.SelfSignedCertificateFactory;
 import com.google.mbs.domain.ValidityPeriod;
 import java.math.BigInteger;
 import java.security.KeyPair;
@@ -50,13 +50,13 @@ import org.bouncycastle.operator.OperatorCreationException;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 
 /**
- * Default BouncyCastle implementation of {@link SelfSignedCertificateFactory}.
+ * {@link KeyPairMaterialFactory} that generates self-signed certificates with BouncyCastle.
  *
  * <p>The configured {@code subjectName} must contain a single, single-valued Common Name ({@code
  * CN}) RDN, which will be suffixed with {@code " G<epochId>"} (e.g., {@code CN=MBS Root G0}) when
  * generating a certificate.
  */
-public final class DefaultSelfSignedCertificateFactory implements SelfSignedCertificateFactory {
+public final class DefaultSelfSignedCertificateFactory implements KeyPairMaterialFactory {
 
   /** Specification for the key algorithm, key size, and signature algorithm of generated certs. */
   public record CertSignatureSpec(String keyAlgorithm, int keySize, String signatureAlgorithm) {
@@ -83,7 +83,12 @@ public final class DefaultSelfSignedCertificateFactory implements SelfSignedCert
   }
 
   @Override
-  public X509CertificateAndPrivateKey generate(SelfSignedCertificate params) {
+  public boolean generatesCertificate() {
+    return true;
+  }
+
+  @Override
+  public KeyPairMaterial generate(SelfSignedCertificate params) {
     Objects.requireNonNull(params);
     try {
       KeyPairGenerator keyGen = KeyPairGenerator.getInstance(certSignatureSpec.keyAlgorithm());
@@ -98,10 +103,9 @@ public final class DefaultSelfSignedCertificateFactory implements SelfSignedCert
               subjectAlternativeNames,
               keyUsageMask,
               certSignatureSpec.signatureAlgorithm());
-      return new X509CertificateAndPrivateKey(cert, keyPair.getPrivate());
+      return new KeyPairMaterial(cert, keyPair.getPrivate());
     } catch (Exception e) {
-      throw new SelfSignedCertificateFactoryException(
-          "Failed to generate self-signed certificate", e);
+      throw new KeyPairMaterialFactoryException("Failed to generate self-signed certificate", e);
     }
   }
 

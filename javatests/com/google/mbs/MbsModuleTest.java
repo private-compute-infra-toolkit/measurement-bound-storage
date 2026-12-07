@@ -49,13 +49,13 @@ import com.google.mbs.domain.CertificatesConfig;
 import com.google.mbs.domain.CertificatesConfigProvider;
 import com.google.mbs.domain.CrossSignedCertificateBackupGenerator;
 import com.google.mbs.domain.DefaultCertificateGenerator;
+import com.google.mbs.domain.KeyPairMaterialFactory;
 import com.google.mbs.domain.KmsClientInterface;
 import com.google.mbs.domain.Metrics;
 import com.google.mbs.domain.SelfSignedBundle;
 import com.google.mbs.domain.SelfSignedBundleBackupSealer;
 import com.google.mbs.domain.SelfSignedBundleWithEpoch;
 import com.google.mbs.domain.SelfSignedCertificate;
-import com.google.mbs.domain.SelfSignedCertificateFactory;
 import com.google.mbs.domain.TrustPackage;
 import com.google.mbs.domain.TrustPackageProvider;
 import com.google.mbs.domain.TrustPackageReloader;
@@ -185,8 +185,7 @@ public class MbsModuleTest {
                     .annotatedWith(InstanceId.class)
                     .toInstance("i-1234567890abcdef0");
                 bind(byte[].class).annotatedWith(AttestationUserData.class).toInstance(new byte[0]);
-                bind(SelfSignedCertificateFactory.class)
-                    .toInstance(mock(SelfSignedCertificateFactory.class));
+                bind(KeyPairMaterialFactory.class).toInstance(mock(KeyPairMaterialFactory.class));
                 bind(Metrics.class).toInstance(mock(Metrics.class));
               }
             });
