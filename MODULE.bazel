@@ -13,7 +13,7 @@ bazel_dep(name = "rules_python", version = "1.1.0")
 bazel_dep(name = "rules_proto_grpc_python", version = "5.8.0")
 bazel_dep(name = "googleapis-python", version = "1.0.0")
 bazel_dep(name = "grpc-java", version = "1.71.0", repo_name = "io_grpc_grpc_java")
-bazel_dep(name = "protobuf", version = "31.1", repo_name = "com_google_protobuf")
+bazel_dep(name = "protobuf", version = "33.6", repo_name = "com_google_protobuf")
 bazel_dep(name = "rules_proto", version = "7.1.0")
 
 # PCIT API protos (google/mbs/v1/certificates_config.proto). Consumers of MBS
@@ -75,9 +75,9 @@ http_archive(
     urls = ["https://github.com/aws/aws-nitro-enclaves-nsm-api/archive/refs/tags/v0.4.0.tar.gz"],
 )
 
-AWS_SDK_VERSION = "2.21.17"
+AWS_SDK_VERSION = "2.59.13"
 
-BOUNCY_CASTLE_VERSION = "1.80"
+BOUNCY_CASTLE_VERSION = "1.87"
 
 maven = use_extension("@rules_jvm_external//:extensions.bzl", "maven")
 maven.install(
@@ -99,7 +99,7 @@ maven.install(
         "commons-io:commons-io:2.18.0",
         "com.google.inject:guice:7.0.0",
         "com.google.inject.extensions:guice-testlib:7.0.0",
-        "com.google.crypto.tink:tink:1.16.0",
+        "com.google.crypto.tink:tink:1.24.0",
         "org.testcontainers:testcontainers:1.21.4",
         "org.testcontainers:localstack:1.21.4",
     ],
